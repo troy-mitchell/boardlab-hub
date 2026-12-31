@@ -5,6 +5,7 @@ import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { boardArtwork } from './src/artwork.ts'
 import { filterCounts, hostOf, isSearchShortcut, matchesQuery, noticesOf } from './src/model.ts'
+import { elements, loadModern, textOf } from './test-harness.mjs'
 
 const root = fileURLToPath(new URL('.', import.meta.url))
 const source = path => readFileSync(join(root, path), 'utf8')
@@ -32,19 +33,28 @@ test('manifest declares a version 2 frontend with its entry and styles inside ui
   for (const style of manifest.ui.frontend.styles) assert.ok(statSync(join(root, 'ui', style)).size > 0)
 })
 
-test('the bundle only overrides Shell, BoardCard, BoardsPage and BoardSheet and stays small', () => {
+const OVERRIDES = [
+  'Shell', 'BoardCard', 'BoardsPage', 'BoardSheet',
+  'HistoryHeader', 'HistoryPage', 'HistoryDay', 'HistoryEntryRow',
+  'ModulesHeader', 'ModulesActions', 'ModulesTabs', 'ModuleCard',
+  'ScanHeader', 'BoardlabUpdateSection', 'ModuleSyncSection',
+  'SettingsHeader', 'SettingsPage', 'FrontendSection', 'FrontendRow',
+]
+
+test('the bundle overrides only the frame and workbench pages this module styles, and stays small', () => {
   const code = bundle()
-  assert.deepEqual([...code.matchAll(/components:\{([^}]*)\}/g)].map(match => match[1]).flatMap(body => body.split(',').map(part => part.split(':')[0])), ['Shell', 'BoardCard', 'BoardsPage', 'BoardSheet'])
+  assert.deepEqual([...code.matchAll(/components:\{([^}]*)\}/g)].map(match => match[1]).flatMap(body => body.split(',').map(part => part.split(':')[0])), OVERRIDES)
   // React and boardlab/ui come from the page; a bundle that carries them is a copy of the page.
   const imports = [...new Set([...code.matchAll(/from"([^"]+)"/g)].map(match => match[1]))].sort()
   for (const specifier of imports) assert.ok(['boardlab/ui', 'react', 'react/jsx-runtime'].includes(specifier), `unexpected import ${specifier}`)
-  assert.ok(code.length < 30_000, `bundle is ${code.length} bytes`)
+  assert.ok(code.length < 45_000, `bundle is ${code.length} bytes`)
 })
 
 test('no SimpleUI source is copied into the module', () => {
   const files = filesUnder('src')
   assert.deepEqual(files.filter(file => file.endsWith('.ts') || file.endsWith('.tsx')), [
-    'src/artwork.ts', 'src/board-sheet.tsx', 'src/boards.tsx', 'src/frontend.tsx', 'src/model.ts', 'src/shell.tsx',
+    'src/artwork.ts', 'src/board-sheet.tsx', 'src/boards.tsx', 'src/frontend.tsx', 'src/history.tsx', 'src/model.ts',
+    'src/modules.tsx', 'src/scan.tsx', 'src/settings.tsx', 'src/shell.tsx',
   ])
   for (const file of files.filter(file => file.endsWith('.tsx'))) {
     const text = source(file)
@@ -67,6 +77,26 @@ test('the overrides use the version 2 hooks and parts', () => {
   assert.match(source('src/shell.tsx'), /TopBarUserMenu/)
   // Shell frames the page before boardd's state exists, so it must not call useShell.
   assert.doesNotMatch(source('src/shell.tsx'), /useShell\(/)
+  assert.match(source('src/history.tsx'), /useHistoryPage\(\)/)
+  assert.match(source('src/history.tsx'), /HISTORY_KIND_LABELS/)
+  assert.match(source('src/history.tsx'), /page\.filters\.kind/)
+  assert.match(source('src/history.tsx'), /page\.actorOptions/)
+  assert.doesNotMatch(source('src/history.tsx'), /useState/, 'the kind lives in page.filters')
+  assert.match(source('src/modules.tsx'), /Switch,/)
+  assert.match(source('src/modules.tsx'), /isOwnActivationKey/)
+  assert.doesNotMatch(source('src/modules.tsx'), /role="switch"/)
+  assert.doesNotMatch(source('src/modules.tsx'), /useModulesPage/, 'BoardLab renders ModulesPage; Modern supplies its parts')
+  assert.match(source('src/scan.tsx'), /<h1>扫描<\/h1>/)
+  assert.doesNotMatch(source('src/scan.tsx'), /useScanPage/, 'BoardLab renders ScanPage; Modern only styles the head')
+  assert.match(source('src/settings.tsx'), /useFrontends\(\)/)
+  assert.match(source('src/settings.tsx'), /useBoardlabUpdate\(\)/)
+  assert.match(source('src/settings.tsx'), /useModuleSync\(\)/)
+  assert.match(source('src/settings.tsx'), /href=\{frontend\.href\}/)
+  assert.doesNotMatch(source('src/settings.tsx'), /fetch\(|\/api\/frontends|POST/)
+  // The pages never read the state object themselves; they go through BoardLab's hooks.
+  for (const file of ['src/history.tsx', 'src/modules.tsx', 'src/scan.tsx', 'src/settings.tsx']) {
+    assert.doesNotMatch(source(file), /state\.(boards|history|modules)/, `${file} must use the page hook`)
+  }
 })
 
 test('a console or the log takes the full width of the sheet, without the side column', () => {
@@ -165,4 +195,164 @@ test('the committed ui/ output matches the module assets', () => {
   assert.doesNotMatch(readme, /PR #36/)
   assert.match(source('LICENSE'), /GNU GENERAL PUBLIC LICENSE/)
   assert.equal(JSON.parse(source('package.json')).license, 'GPL-3.0-only')
+})
+
+// The tests below call the committed bundle: React and boardlab/ui are replaced by small stand-ins.
+
+test('the module switch is BoardLab\'s Switch and keys on the card do not fire from the switch', async () => {
+  const modern = await loadModern()
+  try {
+    const { components, ui } = modern
+    globalThis.__modernStubs = { moduleIcon: () => 'icon' }
+    const opened = []
+    const toggled = []
+    const mod = { enabled: true, manifest: { id: 'demo', name: 'Demo', category: 'tools', description: '说明' } }
+    const tree = components.ModuleCard({
+      module: mod, update: null, localBadge: null, busy: false,
+      onOpen: () => opened.push(true),
+      onToggle: value => toggled.push(value),
+    })
+    const nodes = elements(tree)
+    const switches = nodes.filter(node => node.type === ui.Switch)
+    assert.equal(switches.length, 1, 'the card uses Switch from boardlab/ui')
+    assert.equal(nodes.some(node => node.props?.role === 'switch'), false, 'no hand-made switch span')
+    const control = switches[0].props
+    assert.equal(control.checked, true)
+    assert.equal(control.disabled, false)
+    assert.equal(control.label, '停用 Demo')
+    assert.equal(typeof control.onChange, 'function')
+    control.onChange(!control.checked)
+    assert.deepEqual(toggled, [false])
+
+    const card = nodes.find(node => node.props?.role === 'button')
+    assert.equal(typeof card.props.onKeyDown, 'function')
+    const key = (name, target, currentTarget) => ({ key: name, target, currentTarget, prevented: false, preventDefault() { this.prevented = true } })
+    const onCard = key('Enter', card, card)
+    card.props.onKeyDown(onCard)
+    assert.equal(onCard.prevented, true)
+    assert.equal(opened.length, 1)
+    card.props.onKeyDown(key(' ', card, card))
+    assert.equal(opened.length, 2)
+    // Enter and Space on the switch belong to the switch, not to opening the card.
+    const fromSwitch = key('Enter', switches[0], card)
+    card.props.onKeyDown(fromSwitch)
+    assert.equal(fromSwitch.prevented, false)
+    assert.equal(opened.length, 2)
+
+    const busyTree = components.ModuleCard({
+      module: mod, update: null, localBadge: null, busy: true,
+      onOpen: () => {}, onToggle: () => {},
+    })
+    const busySwitch = elements(busyTree).find(node => node.type === ui.Switch)
+    assert.equal(busySwitch.props.disabled, true)
+  } finally {
+    globalThis.__modernStubs = undefined
+    modern.cleanup()
+  }
+})
+
+test('history tabs and person filter drive page.filters and read the kind labels from BoardLab', async () => {
+  const modern = await loadModern()
+  try {
+    const { components } = modern
+    const calls = []
+    const model = {
+      loaded: true, loadError: null, retrying: false, retry: () => {},
+      filters: { query: '', kind: '', board: '', actor: '', failed: false },
+      setFilters: patch => calls.push(['filters', patch]),
+      setQuery: query => calls.push(['query', query]),
+      resetFilters: () => calls.push(['reset']),
+      filterMenu: [], filterLabel: '筛选', activeFilters: [], filtering: false,
+      boardOptions: ['k3-evb'],
+      actorOptions: [['user:alice', 'Alice'], ['agent:bob', 'Bob']],
+      entries: [], groups: [], isExpanded: () => false, toggleEntry: () => {},
+      hasMore: false, loadingMore: false, loadMore: () => {},
+    }
+    globalThis.__modernStubs = { useHistoryPage: () => model }
+
+    let nodes = elements(components.HistoryPage({}))
+    const kindGroup = nodes.find(node => node.props?.['aria-label'] === '记录类型')
+    const kindButtons = elements(kindGroup.props.children).filter(node => node.type === 'button')
+    assert.deepEqual(kindButtons.map(button => textOf(button)), ['全部', '使用板子', '其他操作', '扫描'])
+    assert.deepEqual(kindButtons.filter(button => button.props['aria-pressed']).map(textOf), ['全部'])
+    kindButtons[2].props.onClick()
+    assert.deepEqual(calls.pop(), ['filters', { kind: 'action' }])
+
+    // The chosen kind is read from page.filters.kind.
+    model.filters = { ...model.filters, kind: 'scan' }
+    nodes = elements(components.HistoryPage({}))
+    const pressed = elements(nodes.find(node => node.props?.['aria-label'] === '记录类型').props.children)
+      .filter(node => node.type === 'button' && node.props['aria-pressed'])
+    assert.deepEqual(pressed.map(button => textOf(button)), ['扫描'])
+
+    model.filters = { ...model.filters, kind: '' }
+    nodes = elements(components.HistoryPage({}))
+    const actor = nodes.find(node => node.props?.['aria-label'] === '按人筛选')
+    assert.ok(actor, 'history offers a filter by person')
+    const options = elements(actor.props.children).filter(node => node.type === 'option')
+    assert.deepEqual(options.map(option => [option.props.value, textOf(option)]), [['', '全部的人'], ['user:alice', 'Alice'], ['agent:bob', 'Bob']])
+    actor.props.onChange({ target: { value: 'agent:bob' } })
+    assert.deepEqual(calls.pop(), ['filters', { actor: 'agent:bob' }])
+
+    model.activeFilters = ['扫描']
+    nodes = elements(components.HistoryPage({}))
+    const reset = nodes.find(node => node.type?.name === 'Button' && textOf(node) === '重置搜索和筛选')
+    assert.ok(reset)
+    reset.props.onClick()
+    assert.deepEqual(calls.pop(), ['reset'])
+  } finally {
+    globalThis.__modernStubs = undefined
+    modern.cleanup()
+  }
+})
+
+test('a history row leaves the board and the person to the title, without a chip each', async () => {
+  const modern = await loadModern()
+  try {
+    globalThis.__modernStubs = {}
+    const tree = modern.components.HistoryEntryRow({
+      entry: {
+        id: '1', clock: '12:00', title: 'Alice 使用了 k3-evb', summary: '内存启动 1 次', errorSummary: '',
+        rightLabel: '进行中', active: true, actorLabel: 'Alice', board: 'k3-evb',
+      },
+      expanded: false, onToggle: () => {},
+    })
+    const nodes = elements(tree)
+    const classes = nodes.map(node => node.props?.className ?? '').join(' ')
+    assert.doesNotMatch(classes, /modern-hist-board|modern-hist-actor/)
+    assert.match(classes, /modern-hist-row is-active/)
+    assert.ok(nodes.some(node => node.props?.className === 'modern-hist-title' && textOf(node) === 'Alice 使用了 k3-evb'))
+  } finally {
+    globalThis.__modernStubs = undefined
+    modern.cleanup()
+  }
+})
+
+test('settings frontends link to frontend.href without a request or a promise of remembering', async () => {
+  const modern = await loadModern()
+  try {
+    let fetched = false
+    globalThis.fetch = () => { fetched = true; throw new Error('no request expected') }
+    globalThis.__modernStubs = {}
+    const section = modern.components.FrontendSection({ frontends: [] })
+    const text = textOf(section)
+    assert.doesNotMatch(text, /记住/)
+    assert.match(text, /切换只影响这次打开/)
+    const row = modern.components.FrontendRow({
+      frontend: { id: 'modern-workbench', name: 'Modern 工作台', builtin: false, current: false, href: '/?frontend=modern-workbench' },
+    })
+    const links = elements(row).filter(node => node.type === 'a')
+    assert.equal(links.length, 1)
+    assert.equal(links[0].props.href, '/?frontend=modern-workbench')
+    assert.equal(links[0].props.onClick, undefined)
+    assert.equal(textOf(links[0]), '切换')
+    const current = modern.components.FrontendRow({
+      frontend: { id: 'simple-ui', name: 'SimpleUI', builtin: true, current: true, href: '/' },
+    })
+    assert.equal(elements(current).some(node => node.type === 'a'), false)
+    assert.equal(fetched, false)
+  } finally {
+    globalThis.__modernStubs = undefined
+    modern.cleanup()
+  }
 })

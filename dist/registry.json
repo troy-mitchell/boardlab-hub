@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "name": "BoardLab 官方源 (boardlab-hub)",
-  "updatedAt": "2026-12-31T09:51:21.135Z",
+  "updatedAt": "2026-12-31T15:04:16.854Z",
   "modules": [
     {
       "id": "console-serial-mux",
@@ -88,11 +88,11 @@
       "contracts": [],
       "versions": [
         {
-          "version": "0.1.1",
+          "version": "0.1.2",
           "minBoardlabVersion": "0.1.0",
-          "downloadUrl": "https://raw.githubusercontent.com/troy-mitchell/boardlab-hub/main/dist/packages/modern-workbench-0.1.1.tgz",
-          "sha256": "c51b4b5c4b8d302cdf09b3ce3039245cadba8320074521daf339a0d163ac5fc3",
-          "publishedAt": "2026-12-31T09:51:21.135Z"
+          "downloadUrl": "https://raw.githubusercontent.com/troy-mitchell/boardlab-hub/main/dist/packages/modern-workbench-0.1.2.tgz",
+          "sha256": "3106eeede447537c34ee74dcd937d2b50f1adb44dafcf575b2fcd5a6cb6e4fbf",
+          "publishedAt": "2026-12-31T15:04:16.854Z"
         }
       ]
     },

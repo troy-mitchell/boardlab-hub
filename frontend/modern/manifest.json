@@ -3,7 +3,7 @@
   "name": "Modern 工作台",
   "description": "可选的 Modern 工作台前端：顶部导航、带板卡图的开发板卡片、筛选与三种布局，以及带侧栏的板子详情。",
   "category": "frontend",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "entry": "node index.mjs",
   "contracts": [],
   "ui": {
